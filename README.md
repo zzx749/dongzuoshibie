@@ -119,6 +119,10 @@ cd frontend && npm run dev
 | `GET /api/cameras/{index}/detect` | 摄像头实时检测 MJPEG 标注流 |
 | `GET /api/cameras/{index}/detect-stats` | 摄像头检测实时统计（人数/耗时/FPS） |
 | `POST /api/cameras/{index}/detect-stop` | 停止摄像头检测并释放资源 |
+| `POST /api/cameras/{index}/record/start` | 开始录制摄像头视频（自动释放预览占用） |
+| `GET /api/cameras/{index}/record/status` | 录制状态（帧数/时长/分辨率/帧率） |
+| `GET /api/cameras/{index}/record/frame` | 录制中最新一帧 JPEG（页面实时预览） |
+| `POST /api/cameras/{index}/record/stop` | 停止录制 → ffmpeg 转码 H.264 MP4 → 校验并登记为视频源（可在视频检测中分析） |
 | `GET /api/system/status` / `GET /api/health` | 系统状态 / 健康检查 |
 
 ## 测试
@@ -149,6 +153,7 @@ cd frontend && npm run build
 - [x] 数据集采集/标注规范文档 + 数据集构建脚本（manifest → clips.npz）；前端动作事件展示（模型可用后启用）；跟踪外观特征匹配（BoT-SORT + HSV 直方图，可回退 ByteTrack）
 - [x] 外观匹配对比评估（ByteTrack vs BoT-SORT+外观）；低质帧质量分值接入下游过滤；训练分组划分防泄漏测试
 - [x] 公开数据原型（HHI-Assist 双人骨架）：422 takes → 2138 窗口；GRU 测试集(未见配对) acc=0.711/macro-F1=0.701（TCN 0.695/0.660）；模型存 `storage/models/prototype/`，**未启用为 V1 正式模型（available 仍 false）**
+- [x] 摄像头录制：页面开始/停止录制并保存为 H.264 MP4 视频源（imageio-ffmpeg 内置 ffmpeg libx264 转码，浏览器可播放），保存后可直接前往「视频检测」分析
 - [ ] 待办：真实标注护理动作数据集采集与训练（V1 五类完整动作识别；当前动作分类正式能力仍为未训练）
 - [ ] 第七步：前后端联调验收
 
@@ -158,6 +163,7 @@ cd frontend && npm run build
 - 中文文件名自动还原并安全落盘（磁盘文件使用 uuid 命名）
 - 视频预览与上传均为流式处理，不把整个文件加载进内存
 - 摄像头为 MJPEG 实时流，停止后自动释放资源
+- 摄像头录制先以 mp4v 写入临时文件，停止后经 `imageio-ffmpeg` 自带的 ffmpeg（libx264，yuv420p + faststart）转码为 H.264 MP4 并登记为普通本地视频源；转码不可用时保留 mp4v 兜底
 - 模型权重 `yolov8n.pt` 位于 `storage/models/yolov8n.pt`，首次运行自动下载，之后从本地加载
 - 推理默认使用 GPU（RTX 5060），`backend/.env` 可配置 `DEVICE`、`MODEL_IMGSZ`（640）、`MODEL_HALF`（FP16）
 - 当前仅检测 COCO `person` 类，不做护工/老人身份识别（后续阶段实现）

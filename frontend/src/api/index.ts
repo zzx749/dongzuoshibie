@@ -82,13 +82,46 @@ export async function stopCamera(index: number): Promise<void> {
   await api.post(`/cameras/${index}/stop`)
 }
 
+export interface CameraRecordStatus {
+  recording: boolean
+  device_index: number
+  frames: number
+  seconds: number
+  width: number | null
+  height: number | null
+  fps: number | null
+  error?: string | null
+}
+
+export async function startCameraRecord(index: number): Promise<CameraRecordStatus> {
+  const res = await api.post<CameraRecordStatus>(`/cameras/${index}/record/start`)
+  return res.data
+}
+
+export async function stopCameraRecord(index: number): Promise<VideoSource> {
+  const res = await api.post<VideoSource>(`/cameras/${index}/record/stop`, null, { timeout: 20000 })
+  return res.data
+}
+
+export async function getCameraRecordStatus(index: number): Promise<CameraRecordStatus> {
+  const res = await api.get<CameraRecordStatus>(`/cameras/${index}/record/status`)
+  return res.data
+}
+
+export async function getCameraRecordFrame(index: number): Promise<Blob> {
+  const res = await api.get(`/cameras/${index}/record/frame`, { responseType: 'blob', timeout: 4000 })
+  return res.data
+}
+
 export async function getDetectorStatus(): Promise<DetectorStatus> {
   const res = await api.get<DetectorStatus>('/detector/status')
   return res.data
 }
 
-export async function createDetectTask(videoSourceId: number): Promise<AnalysisTask> {
-  const res = await api.post<AnalysisTask>('/tasks/detect', { video_source_id: videoSourceId })
+export async function createDetectTask(videoSourceId: number, careOrderId?: number | null): Promise<AnalysisTask> {
+  const payload: { video_source_id: number; care_order_id?: number } = { video_source_id: videoSourceId }
+  if (careOrderId != null) payload.care_order_id = careOrderId
+  const res = await api.post<AnalysisTask>('/tasks/detect', payload)
   return res.data
 }
 

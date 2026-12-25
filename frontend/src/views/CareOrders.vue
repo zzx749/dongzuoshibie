@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
 import {
@@ -13,6 +14,7 @@ import {
 } from '../api'
 import type { CareOrder, IdentityStatus, PersonProfile, VideoSource } from '../types'
 
+const router = useRouter()
 const orders = ref<CareOrder[]>([])
 const loading = ref(false)
 const keyword = ref('')
@@ -181,6 +183,10 @@ function handleAction(cmd: string, row: CareOrder): void {
   else if (cmd === 'link') {
     current.value = row
     linkVisible.value = true
+  } else if (cmd === 'detect') {
+    router.push({ path: '/detect', query: { order_id: String(row.id) } })
+  } else if (cmd === 'bind') {
+    router.push({ path: '/binding', query: { order_id: String(row.id) } })
   } else if (cmd === 'cancel') doCancel(row)
 }
 
@@ -239,6 +245,15 @@ onMounted(() => {
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="link" :disabled="row.status === 'CANCELLED'">关联视频</el-dropdown-item>
+                  <el-dropdown-item
+                    v-if="row.video_id && !row.task_id && row.status !== 'CANCELLED'"
+                    command="detect"
+                  >
+                    去检测分析
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="row.task_id && row.status !== 'CANCELLED'" command="bind">
+                    去身份绑定
+                  </el-dropdown-item>
                   <el-dropdown-item command="cancel" :disabled="row.status === 'CANCELLED'" divided>取消工单</el-dropdown-item>
                 </el-dropdown-menu>
               </template>

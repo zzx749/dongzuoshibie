@@ -142,7 +142,7 @@ onMounted(() => {
       destroy-on-close
       @close="closePreview"
     >
-      <video v-if="previewSrc" :src="previewSrc" controls autoplay style="width: 100%" />
+      <video v-if="previewSrc" :src="previewSrc" controls autoplay style="width: 100%; max-height: 70vh; background: #000; object-fit: contain" />
     </el-dialog>
   </div>
 </template>

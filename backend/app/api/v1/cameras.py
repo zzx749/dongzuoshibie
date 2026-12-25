@@ -1,17 +1,24 @@
-"""摄像头接口：设备探测 / 测试帧 / 实时预览流 / 停止释放。"""
+"""摄像头接口：设备探测 / 测试帧 / 实时预览流 / 停止释放 / 录制。"""
 import asyncio
 import base64
+from datetime import datetime
+from pathlib import Path
 
 import anyio
 import cv2
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.db.session import get_db
+from app.models import VideoSource
+from app.schemas.video_source import VideoSourceOut
 from app.services.camera import camera_manager
 from app.services.camera_detect import camera_detect_manager
-from app.services.video_source import CameraVideoSource, VideoSourceError, probe_camera
+from app.services.camera_recorder import camera_recorder
+from app.services.video_source import CameraVideoSource, VideoSourceError, probe_camera, probe_video
 
 router = APIRouter(prefix="/api/cameras", tags=["cameras"])
 
@@ -179,3 +186,70 @@ def camera_detect_stop(index: int):
     """停止摄像头检测并释放摄像头与推理资源。"""
     camera_detect_manager.stop(index)
     return {"ok": True, "device_index": index}
+
+
+# ----------------------------- 摄像头录制 -----------------------------
+@router.post("/{index}/record/start")
+def camera_record_start(index: int):
+    """开始录制摄像头视频（H.264 优先；会自动释放该摄像头的预览占用）。"""
+    try:
+        session = camera_recorder.start(index)
+    except VideoSourceError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {
+        "recording": True,
+        "device_index": index,
+        "width": session.width,
+        "height": session.height,
+        "fps": session.fps,
+    }
+
+
+@router.get("/{index}/record/status")
+def camera_record_status(index: int):
+    """录制状态（是否录制中、已录帧数、时长、分辨率、帧率）。"""
+    return camera_recorder.status(index)
+
+
+@router.get("/{index}/record/frame")
+def camera_record_frame(index: int):
+    """录制过程中的最新一帧 JPEG（供页面实时预览）。"""
+    jpeg = camera_recorder.latest_frame(index)
+    if jpeg is None:
+        raise HTTPException(404, "暂无录制画面")
+    return Response(content=jpeg, media_type="image/jpeg")
+
+
+@router.post("/{index}/record/stop", response_model=VideoSourceOut)
+def camera_record_stop(index: int, db: Session = Depends(get_db)):
+    """停止录制：校验视频文件并登记为视频源（可在「视频检测」等页面分析）。"""
+    info = camera_recorder.stop(index)
+    if info is None:
+        raise HTTPException(400, f"摄像头 {index} 当前未在录制")
+    path = Path(info["path"])
+    if info["frames"] == 0 or not path.exists():
+        path.unlink(missing_ok=True)
+        detail = "录制失败：未采集到有效画面"
+        if info.get("error"):
+            detail += f"（{info['error']}）"
+        raise HTTPException(400, detail)
+    try:
+        meta = probe_video(str(path))
+    except VideoSourceError as exc:
+        path.unlink(missing_ok=True)
+        raise HTTPException(400, f"录制文件校验失败：{exc}") from exc
+    name = "摄像头录像_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+    vs = VideoSource(
+        name=name,
+        source_type="file",
+        path=str(path),
+        width=meta.width or info["width"],
+        height=meta.height or info["height"],
+        fps=meta.fps or info["fps"],
+        duration=meta.duration or info["duration"],
+        file_size=path.stat().st_size,
+    )
+    db.add(vs)
+    db.commit()
+    db.refresh(vs)
+    return vs

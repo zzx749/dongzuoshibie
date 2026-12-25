@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   createBinding,
@@ -12,8 +13,10 @@ import {
   previewUrl,
   releaseBinding,
 } from '../api'
+import { fitVideoBox } from '../utils/videoFit'
 import type { Binding, CareOrder, DetectionFrame, IdentityStatus, PersonProfile, TrackStats } from '../types'
 
+const route = useRoute()
 const orders = ref<CareOrder[]>([])
 const selectedOrderId = ref<number | null>(null)
 const order = computed(() => orders.value.find((o) => o.id === selectedOrderId.value) ?? null)
@@ -25,6 +28,7 @@ const loading = ref(false)
 
 const videoRef = ref<HTMLVideoElement>()
 const canvasRef = ref<HTMLCanvasElement>()
+const playerBoxRef = ref<HTMLDivElement>()
 const currentFrame = ref<DetectionFrame | null>(null)
 const replayOn = ref(false)
 
@@ -96,6 +100,14 @@ async function selectOrder(orderId: number): Promise<void> {
 }
 
 function bindTrack(trackId: number): void {
+  const existing = boundByTrack.value.get(trackId)
+  if (existing) {
+    ElMessage.warning(
+      `ID ${trackId} 已绑定为${existing.role === 'CAREGIVER' ? '护工' : '老人'}：${existing.person_name}。` +
+        '同一 ID 不能重复绑定给其他人；如需改绑请先解除原绑定，另一角色请选择视频中另一个人的 ID。',
+    )
+    return
+  }
   bindTrackId.value = trackId
   bindRole.value = 'CAREGIVER'
   bindPersonId.value = null
@@ -114,12 +126,17 @@ async function submitBinding(): Promise<void> {
       role: bindRole.value,
       bound_by: boundBy.value || '前端操作员',
     })
-    ElMessage.success('绑定成功')
+    ElMessage.success('绑定成功。护工与老人均绑定后，请到「交互状态分析」点击「重算交互分析」生成交互状态')
     bindTrackId.value = null
     bindPersonId.value = null
     await reload()
   } catch (err) {
-    ElMessage.error(apiError(err, '绑定失败'))
+    const detail = apiError(err, '绑定失败')
+    if (detail.includes('已绑定给')) {
+      ElMessage.warning(`${detail}（同一 ID 不能同时绑定两人，请先解除原绑定，或选择另一个人的 ID）`)
+    } else {
+      ElMessage.error(detail)
+    }
   } finally {
     binding.value = false
   }
@@ -184,8 +201,31 @@ function drawFrame(): void {
   }
 }
 
-onMounted(() => {
-  loadOrders()
+function onVideoMeta(): void {
+  fitVideoBox(playerBoxRef.value, videoRef.value)
+  drawFrame()
+}
+
+function onWindowResize(): void {
+  fitVideoBox(playerBoxRef.value, videoRef.value)
+  drawFrame()
+}
+
+onMounted(async () => {
+  window.addEventListener('resize', onWindowResize)
+  try {
+    await loadOrders()
+    const qid = Number(route.query.order_id)
+    if (qid && orders.value.some((o) => o.id === qid)) {
+      await selectOrder(qid)
+    }
+  } catch (err) {
+    ElMessage.error(apiError(err, '加载工单失败'))
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onWindowResize)
 })
 </script>
 
@@ -220,12 +260,12 @@ onMounted(() => {
       <div class="layout">
         <!-- 左：视频 + ID 叠加 -->
         <div class="left">
-          <div v-if="videoSrc" class="player-box">
+          <div v-if="videoSrc" ref="playerBoxRef" class="player-box">
             <video
               ref="videoRef"
               :src="videoSrc"
               controls
-              @loadedmetadata="drawFrame"
+              @loadedmetadata="onVideoMeta"
               @timeupdate="onVideoTimeUpdate"
             />
             <canvas ref="canvasRef" class="overlay" />
@@ -239,6 +279,18 @@ onMounted(() => {
         <div class="right">
           <div class="block">
             <div class="block-title">跟踪人员列表</div>
+            <el-alert
+              v-if="tracks.length === 1"
+              type="warning"
+              show-icon
+              :closable="false"
+              class="track-alert"
+              :title="`当前检测结果只有 1 条人员轨迹（ID ${tracks[0].track_id}），只能绑定护工或老人中的一个。请使用画面中同时出现两位人员的视频重新检测后再绑定。`"
+            />
+            <div v-else-if="tracks.length === 0" class="muted">检测结果中没有人员轨迹</div>
+            <div v-else class="track-hint">
+              共 {{ tracks.length }} 条人员轨迹。护工与老人须绑定视频中两个不同人员的 ID（未绑定的 ID 可点选）。
+            </div>
             <div class="track-list">
               <div
                 v-for="t in tracks"
@@ -260,7 +312,7 @@ onMounted(() => {
           <div v-if="bindTrackId !== null" class="block">
             <div class="block-title">绑定 ID{{ bindTrackId }}</div>
             <div class="bind-row">
-              <el-radio-group v-model="bindRole">
+              <el-radio-group v-model="bindRole" @change="bindPersonId = null">
                 <el-radio value="CAREGIVER">护工</el-radio>
                 <el-radio value="ELDER">老人</el-radio>
               </el-radio-group>
@@ -334,7 +386,9 @@ onMounted(() => {
 }
 .player-box video {
   width: 100%;
+  height: 100%;
   display: block;
+  object-fit: contain;
 }
 .overlay {
   position: absolute;
@@ -363,6 +417,14 @@ onMounted(() => {
 .track-list {
   max-height: 300px;
   overflow-y: auto;
+}
+.track-alert {
+  margin-bottom: 8px;
+}
+.track-hint {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 6px;
 }
 .track-item {
   display: flex;

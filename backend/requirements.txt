@@ -9,6 +9,7 @@ opencv-python==5.1.0.95
 numpy==2.5.5
 ultralytics==8.4.255
 lap==0.5.14  # ByteTrack 线性分配求解器（ultralytics 依赖）
+imageio-ffmpeg==0.8.2  # 摄像头录像转码 H.264（内置 ffmpeg libx264）
 
 # torch / torchvision 自带 CUDA 13.0，须从 PyTorch 官方索引安装：
 #   pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   createDetectTask,
+  getCareOrders,
   getDetectorStatus,
   getTask,
   getTaskDetections,
@@ -14,11 +16,47 @@ import {
   stopTask,
 } from '../api'
 import { useVideoStore } from '../stores/videos'
-import type { AnalysisTask, DetectorStatus, DetectionFrame, TrackStats, TrajectoryPoint } from '../types'
+import { fitVideoBox } from '../utils/videoFit'
+import type { AnalysisTask, CareOrder, DetectorStatus, DetectionFrame, TrackStats, TrajectoryPoint } from '../types'
 
+const route = useRoute()
 const store = useVideoStore()
 const status = ref<DetectorStatus | null>(null)
 const selectedVideoId = ref<number | null>(null)
+const careOrders = ref<CareOrder[]>([])
+const selectedOrderId = ref<number | null>(null)
+const pendingOrderId = ref<number | null>(route.query.order_id ? Number(route.query.order_id) : null)
+
+// 当前视频可关联的工单：已关联此视频、尚未创建分析任务、未取消
+const linkableOrders = computed(() =>
+  careOrders.value.filter(
+    (o) => o.video_id === selectedVideoId.value && !o.task_id && o.status !== 'CANCELLED',
+  ),
+)
+
+watch(selectedVideoId, () => {
+  if (selectedOrderId.value !== null && !linkableOrders.value.some((o) => o.id === selectedOrderId.value)) {
+    selectedOrderId.value = null
+  }
+})
+
+async function loadCareOrders(): Promise<void> {
+  try {
+    careOrders.value = await getCareOrders()
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyPendingOrder(): void {
+  if (pendingOrderId.value === null) return
+  const o = careOrders.value.find((x) => x.id === pendingOrderId.value)
+  pendingOrderId.value = null
+  if (!o || !o.video_id) return
+  if (!store.videos.some((v) => v.id === o.video_id)) return
+  selectedVideoId.value = o.video_id
+  if (!o.task_id && o.status !== 'CANCELLED') selectedOrderId.value = o.id
+}
 const task = ref<AnalysisTask | null>(null)
 const frames = ref<DetectionFrame[]>([])
 const framesByIndex = new Map<number, DetectionFrame>()
@@ -31,6 +69,7 @@ let loadedCount = 0
 
 const videoRef = ref<HTMLVideoElement>()
 const canvasRef = ref<HTMLCanvasElement>()
+const playerBoxRef = ref<HTMLDivElement>()
 const replayOn = ref(false)
 const currentFrame = ref<DetectionFrame | null>(null)
 
@@ -73,7 +112,8 @@ async function startDetect(): Promise<void> {
     return
   }
   try {
-    const t = await createDetectTask(selectedVideoId.value)
+    const linkedOrder = selectedOrderId.value !== null ? careOrders.value.find((o) => o.id === selectedOrderId.value) : null
+    const t = await createDetectTask(selectedVideoId.value, linkedOrder?.id ?? null)
     task.value = t
     frames.value = []
     framesByIndex.clear()
@@ -84,7 +124,8 @@ async function startDetect(): Promise<void> {
     trajectory.value = []
     replayOn.value = false
     startPolling(t.id)
-    ElMessage.success('检测任务已启动')
+    ElMessage.success(linkedOrder ? `检测任务已启动，已关联工单 ${linkedOrder.order_code}` : '检测任务已启动')
+    if (linkedOrder) await loadCareOrders()
   } catch (err) {
     ElMessage.error(apiError(err, '启动失败'))
   }
@@ -242,13 +283,26 @@ function toggleReplay(): void {
   }
 }
 
-onMounted(() => {
+function onVideoMeta(): void {
+  fitVideoBox(playerBoxRef.value, videoRef.value)
+  drawFrame()
+}
+
+function onWindowResize(): void {
+  fitVideoBox(playerBoxRef.value, videoRef.value)
+  drawFrame()
+}
+
+onMounted(async () => {
   loadStatus()
-  store.fetchVideos()
+  await Promise.all([store.fetchVideos(), loadCareOrders()])
+  applyPendingOrder()
+  window.addEventListener('resize', onWindowResize)
 })
 
 onBeforeUnmount(() => {
   if (pollTimer.value) window.clearInterval(pollTimer.value)
+  window.removeEventListener('resize', onWindowResize)
 })
 </script>
 
@@ -276,10 +330,27 @@ onBeforeUnmount(() => {
         <el-select v-model="selectedVideoId" placeholder="选择已上传视频" style="width: 260px" :disabled="isRunning || isPaused">
           <el-option v-for="v in store.videos" :key="v.id" :label="`${v.name}（${v.width}×${v.height} ${v.fps ?? '-'}fps）`" :value="v.id" />
         </el-select>
+        <el-select
+          v-model="selectedOrderId"
+          placeholder="关联照护工单（可选，用于身份绑定）"
+          clearable
+          style="width: 280px"
+          :disabled="isRunning || isPaused || selectedVideoId === null"
+        >
+          <el-option
+            v-for="o in linkableOrders"
+            :key="o.id"
+            :label="`${o.order_code}｜${o.caregiver_name}→${o.elder_name}`"
+            :value="o.id"
+          />
+        </el-select>
         <el-button type="primary" :disabled="isRunning || isPaused" @click="startDetect">开始检测</el-button>
         <el-button :disabled="!isRunning" @click="doPause">暂停</el-button>
         <el-button :disabled="!isPaused" @click="doResume">继续</el-button>
         <el-button type="danger" :disabled="!(isRunning || isPaused)" @click="doStop">停止</el-button>
+      </div>
+      <div v-if="selectedVideoId !== null && linkableOrders.length === 0" class="order-hint">
+        该视频暂无待分析的已关联工单；如需身份绑定，请先在「照护工单」中为该视频关联工单。
       </div>
 
       <template v-if="task">
@@ -306,12 +377,12 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <div v-if="selectedVideo" class="player">
-        <div class="player-box">
+        <div ref="playerBoxRef" class="player-box">
           <video
             ref="videoRef"
             :src="videoSrc"
             controls
-            @loadedmetadata="drawFrame"
+            @loadedmetadata="onVideoMeta"
             @timeupdate="onVideoTimeUpdate"
           />
           <canvas ref="canvasRef" class="overlay" />
@@ -376,6 +447,11 @@ onBeforeUnmount(() => {
   gap: 12px;
   flex-wrap: wrap;
 }
+.order-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #909399;
+}
 .progress {
   margin-top: 14px;
 }
@@ -395,7 +471,9 @@ onBeforeUnmount(() => {
 }
 .player-box video {
   width: 100%;
+  height: 100%;
   display: block;
+  object-fit: contain;
 }
 .overlay {
   position: absolute;

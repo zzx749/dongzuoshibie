@@ -167,12 +167,30 @@ class CameraVideoSource(VideoSource):
             self._cap.release()
             self._cap = None
 
+    def measure_fps(self, max_frames: int = 20, max_seconds: float = 0.8) -> float | None:
+        """实测采集帧率：部分后端（如 DSHOW）CAP_PROP_FPS 返回 -1/0 时作为回退。"""
+        if self._cap is None:
+            return None
+        n = 0
+        t0 = time.perf_counter()
+        while n < max_frames and (time.perf_counter() - t0) < max_seconds:
+            ok, _ = self._cap.read()
+            if not ok:
+                break
+            n += 1
+        dt = time.perf_counter() - t0
+        if n >= 2 and dt > 0:
+            return round(n / dt, 1)
+        return None
+
     def metadata(self) -> VideoMetadata:
         if self._cap is None:
             raise VideoSourceError("摄像头未打开")
         w = int(self._cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
         h = int(self._cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
         fps = _positive_or_none(self._cap.get(cv2.CAP_PROP_FPS))
+        if fps is None:
+            fps = self.measure_fps()
         return VideoMetadata(width=w or None, height=h or None, fps=fps)
 
 

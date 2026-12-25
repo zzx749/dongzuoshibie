@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   analyzeTaskActions,
@@ -18,6 +18,7 @@ import {
   previewUrl,
 } from '../api'
 import type { ActionConfig, ActionEvent, ActionSummary, CareOrder, FrameQuality, IdentityStatus, PoseConfig, PoseRecord, QualitySummary, VideoSource } from '../types'
+import { fitVideoBox } from '../utils/videoFit'
 
 // COCO 17 关键点骨架连线
 const SKELETON: [number, number][] = [
@@ -65,6 +66,7 @@ const REASON_LABEL: Record<string, string> = { BLUR: '模糊', OVEREXPOSED: '过
 
 const videoRef = ref<HTMLVideoElement>()
 const canvasRef = ref<HTMLCanvasElement>()
+const playerBoxRef = ref<HTMLDivElement>()
 const videoSrc = computed(() => (order.value?.video_id ? previewUrl(order.value.video_id) : ''))
 const videoFps = computed(() => videos.value.find((v) => v.id === order.value?.video_id)?.fps ?? 25)
 
@@ -235,7 +237,24 @@ const qualityLabel: Record<string, string> = {
   invalid: '异常',
 }
 
-onMounted(loadBase)
+function onVideoMeta(): void {
+  fitVideoBox(playerBoxRef.value, videoRef.value)
+  draw()
+}
+
+function onWindowResize(): void {
+  fitVideoBox(playerBoxRef.value, videoRef.value)
+  draw()
+}
+
+onMounted(() => {
+  loadBase()
+  window.addEventListener('resize', onWindowResize)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onWindowResize)
+})
 </script>
 
 <template>
@@ -269,12 +288,12 @@ onMounted(loadBase)
       </template>
       <div class="layout">
         <div class="left">
-          <div v-if="videoSrc" class="player-box">
+          <div v-if="videoSrc" ref="playerBoxRef" class="player-box">
             <video
               ref="videoRef"
               :src="videoSrc"
               controls
-              @loadedmetadata="draw"
+              @loadedmetadata="onVideoMeta"
               @timeupdate="onTimeUpdate"
             />
             <canvas ref="canvasRef" class="overlay" />
@@ -444,7 +463,9 @@ onMounted(loadBase)
 }
 .player-box video {
   width: 100%;
+  height: 100%;
   display: block;
+  object-fit: contain;
 }
 .overlay {
   position: absolute;

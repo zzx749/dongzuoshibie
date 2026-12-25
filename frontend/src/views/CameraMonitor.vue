@@ -1,9 +1,21 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getCameras, getCameraFrame, startCamera, stopCamera, testCamera } from '../api'
-import type { CameraDevice, CameraTestResult } from '../types'
+import {
+  getCameraFrame,
+  getCameraRecordFrame,
+  getCameraRecordStatus,
+  getCameras,
+  startCamera,
+  startCameraRecord,
+  stopCamera,
+  stopCameraRecord,
+  testCamera,
+} from '../api'
+import type { CameraDevice, CameraTestResult, VideoSource } from '../types'
 
+const router = useRouter()
 const devices = ref<CameraDevice[]>([])
 const selected = ref<number | null>(null)
 const testResult = ref<CameraTestResult | null>(null)
@@ -11,8 +23,18 @@ const testing = ref(false)
 const streaming = ref(false)
 const canvasRef = ref<HTMLCanvasElement>()
 
+// 录制状态
+const recording = ref(false)
+const recordStarting = ref(false)
+const recordStopping = ref(false)
+const recordInfo = ref({ frames: 0, seconds: 0, width: null as number | null, height: null as number | null, fps: null as number | null })
+const lastSaved = ref<VideoSource | null>(null)
+
 let pollTimer: number | null = null
+let recordFrameTimer: number | null = null
+let recordStatusTimer: number | null = null
 let inFlight = false
+let inFlightRec = false
 
 function apiError(err: unknown, fallback: string): string {
   const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
@@ -49,7 +71,7 @@ async function drawBlob(blob: Blob): Promise<void> {
 }
 
 async function handleTest(): Promise<void> {
-  if (selected.value === null) return
+  if (selected.value === null || recording.value) return
   testing.value = true
   try {
     testResult.value = await testCamera(selected.value)
@@ -61,7 +83,7 @@ async function handleTest(): Promise<void> {
 }
 
 async function handleStart(): Promise<void> {
-  if (selected.value === null) return
+  if (selected.value === null || recording.value) return
   try {
     await startCamera(selected.value)
     streaming.value = true
@@ -98,9 +120,98 @@ async function handleStop(): Promise<void> {
   }
 }
 
+// ---------------- 录制 ----------------
+function clearRecordTimers(): void {
+  if (recordFrameTimer) {
+    window.clearInterval(recordFrameTimer)
+    recordFrameTimer = null
+  }
+  if (recordStatusTimer) {
+    window.clearInterval(recordStatusTimer)
+    recordStatusTimer = null
+  }
+}
+
+function startRecordPolling(index: number): void {
+  clearRecordTimers()
+  recordFrameTimer = window.setInterval(async () => {
+    if (inFlightRec || !recording.value || selected.value !== index) return
+    inFlightRec = true
+    try {
+      const blob = await getCameraRecordFrame(index)
+      await drawBlob(blob)
+    } catch {
+      /* 单帧失败忽略 */
+    } finally {
+      inFlightRec = false
+    }
+  }, 120)
+  recordStatusTimer = window.setInterval(async () => {
+    if (!recording.value || selected.value !== index) return
+    try {
+      const s = await getCameraRecordStatus(index)
+      recordInfo.value = { frames: s.frames, seconds: s.seconds, width: s.width, height: s.height, fps: s.fps }
+    } catch {
+      /* ignore */
+    }
+  }, 500)
+}
+
+async function handleRecordStart(): Promise<void> {
+  if (selected.value === null || recording.value) return
+  recordStarting.value = true
+  try {
+    if (streaming.value) await handleStop() // 释放预览对摄像头的占用
+    lastSaved.value = null
+    const r = await startCameraRecord(selected.value)
+    recording.value = true
+    recordInfo.value = { frames: 0, seconds: 0, width: r.width, height: r.height, fps: r.fps }
+    startRecordPolling(selected.value)
+  } catch (err) {
+    ElMessage.error(apiError(err, '开始录制失败'))
+  } finally {
+    recordStarting.value = false
+  }
+}
+
+async function handleRecordStop(): Promise<void> {
+  if (selected.value === null || !recording.value || recordStopping.value) return
+  recordStopping.value = true
+  const idx = selected.value
+  try {
+    const v = await stopCameraRecord(idx)
+    lastSaved.value = v
+    ElMessage.success(`录制已保存：${v.name}`)
+  } catch (err) {
+    ElMessage.error(apiError(err, '停止录制失败'))
+  } finally {
+    recording.value = false
+    clearRecordTimers()
+    recordStopping.value = false
+  }
+}
+
+function handleDeviceChange(): void {
+  if (recording.value) return
+  handleStop()
+}
+
+function goDetect(): void {
+  router.push('/detect')
+}
+
+function goVideos(): void {
+  router.push('/videos')
+}
+
 onMounted(loadDevices)
 onBeforeUnmount(() => {
   if (pollTimer) window.clearInterval(pollTimer)
+  clearRecordTimers()
+  // 离开页面时若仍在录制：自动停止并保存，避免后台持续占用摄像头
+  if (recording.value && selected.value !== null) {
+    stopCameraRecord(selected.value).catch(() => undefined)
+  }
 })
 </script>
 
@@ -113,7 +224,8 @@ onBeforeUnmount(() => {
           v-model="selected"
           placeholder="选择摄像头"
           style="width: 220px"
-          @change="handleStop"
+          :disabled="recording"
+          @change="handleDeviceChange"
         >
           <el-option
             v-for="d in devices"
@@ -122,9 +234,19 @@ onBeforeUnmount(() => {
             :value="d.device_index"
           />
         </el-select>
-        <el-button :loading="testing" @click="handleTest">测试画面</el-button>
-        <el-button type="primary" :disabled="streaming" @click="handleStart">开始实时监测</el-button>
+        <el-button :loading="testing" :disabled="recording" @click="handleTest">测试画面</el-button>
+        <el-button type="primary" :disabled="streaming || recording" @click="handleStart">开始实时监测</el-button>
         <el-button type="danger" :disabled="!streaming" @click="handleStop">停止</el-button>
+        <el-button type="success" :loading="recordStarting" :disabled="recording || selected === null" @click="handleRecordStart">
+          开始录制
+        </el-button>
+        <el-button type="danger" :loading="recordStopping" :disabled="!recording" @click="handleRecordStop">
+          停止录制并保存
+        </el-button>
+      </div>
+      <div v-if="recording" class="record-status">
+        <span class="dot" /> 录制中 ｜ {{ recordInfo.seconds.toFixed(1) }} s ｜ {{ recordInfo.frames }} 帧 ｜
+        {{ recordInfo.width }}×{{ recordInfo.height }} @ {{ recordInfo.fps ?? '-' }} fps
       </div>
       <el-alert
         v-if="devices.length === 0"
@@ -138,11 +260,23 @@ onBeforeUnmount(() => {
     </el-card>
 
     <el-card shadow="never" class="card">
-      <template #header>实时预览</template>
-      <div v-if="streaming" class="preview">
+      <template #header>{{ recording ? '实时预览（录制中）' : '实时预览' }}</template>
+      <div v-if="streaming || recording" class="preview">
         <canvas ref="canvasRef" class="cam-canvas" />
       </div>
       <el-empty v-else description="尚未开始实时监测" />
+    </el-card>
+
+    <el-card v-if="lastSaved" shadow="never" class="card">
+      <template #header>录制已保存</template>
+      <div class="saved-row">
+        <span>
+          视频 <b>{{ lastSaved.name }}</b>（{{ lastSaved.width }}×{{ lastSaved.height }}，
+          {{ lastSaved.duration != null ? lastSaved.duration.toFixed(1) + 's' : '-' }}）已加入视频库，可进行视频检测、身份绑定与交互/姿态分析。
+        </span>
+        <el-button type="primary" size="small" @click="goDetect">前往视频检测</el-button>
+        <el-button size="small" @click="goVideos">视频管理</el-button>
+      </div>
     </el-card>
 
     <el-card v-if="testResult" shadow="never" class="card">
@@ -163,9 +297,30 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
 }
 .alert {
   margin-top: 12px;
+}
+.record-status {
+  margin-top: 10px;
+  font-size: 13px;
+  color: #e6a23c;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f56c6c;
+  display: inline-block;
+  animation: blink 1s infinite;
+}
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
 }
 .card {
   margin-top: 16px;
@@ -180,6 +335,14 @@ onBeforeUnmount(() => {
 .cam-canvas {
   max-width: 100%;
   display: block;
+}
+.saved-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  color: #303133;
 }
 .test-box {
   display: flex;

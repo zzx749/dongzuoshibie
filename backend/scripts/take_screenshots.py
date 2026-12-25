@@ -52,6 +52,22 @@ def main():
         page.goto(f"{BASE}/orders", wait_until="networkidle")
         page.wait_for_timeout(1000)
         shot(page, "03-care-orders.png")
+        # 3b 工单「更多」菜单（已关联视频、待检测的工单：关联视频/去检测分析/取消工单）
+        try:
+            import re
+
+            row = page.locator("tr.el-table__row").filter(
+                has=page.locator("td").filter(has_text=re.compile(r"^66$"))
+            )
+            if row.count() == 0:
+                row = page.locator("tr.el-table__row").first
+            row.get_by_role("button", name="更多").click()
+            page.wait_for_timeout(400)
+            shot(page, "03b-order-actions.png")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(300)
+        except Exception as exc:  # noqa: BLE001
+            print("order actions warn:", str(exc)[:120])
 
         # 4 视频检测（选 sintel → 开始检测 → 等完成 → 叠加检测框）
         page.goto(f"{BASE}/detect", wait_until="networkidle")
@@ -74,10 +90,28 @@ def main():
             print("detect page warn:", str(exc)[:120])
             shot(page, "04-video-detect.png")
 
-        # 6 摄像头监测（仅设备列表，不启动预览）
+        # 6 摄像头监测（设备列表与操作按钮，不启动实时预览）
         page.goto(f"{BASE}/cameras", wait_until="networkidle")
         page.wait_for_timeout(2500)
         shot(page, "06-camera-monitor.png")
+        # 6b 录制中状态（仅截设备卡片，避免出现摄像头画面）
+        try:
+            page.get_by_role("button", name="开始录制").click()
+            page.wait_for_selector(".record-status", timeout=10000)
+            page.wait_for_timeout(2200)
+            page.locator(".el-card").first.screenshot(path=str(OUT / "06b-camera-recording.png"))
+            print("saved 06b-camera-recording.png")
+            # 6c 停止录制并保存 → 视频入库提示
+            page.get_by_role("button", name="停止录制并保存").click()
+            page.wait_for_selector("text=录制已保存", timeout=30000)
+            page.wait_for_timeout(600)
+            shot(page, "06c-camera-record-saved.png")
+        except Exception as exc:  # noqa: BLE001
+            print("camera record warn:", str(exc)[:120])
+            try:
+                page.get_by_role("button", name="停止录制并保存").click(timeout=2000)
+            except Exception:  # noqa: BLE001
+                pass
 
         # 7 摄像头检测（设备列表）
         page.goto(f"{BASE}/camera-detect", wait_until="networkidle")

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   analyzeTaskInteractions,
@@ -11,6 +11,7 @@ import {
   getVideos,
   previewUrl,
 } from '../api'
+import { fitVideoBox } from '../utils/videoFit'
 import type {
   CareOrder,
   DetectionFrame,
@@ -35,6 +36,7 @@ const analyzing = ref(false)
 
 const videoRef = ref<HTMLVideoElement>()
 const canvasRef = ref<HTMLCanvasElement>()
+const playerBoxRef = ref<HTMLDivElement>()
 const videoSrc = computed(() => (order.value?.video_id ? previewUrl(order.value.video_id) : ''))
 const videoFps = computed(() => {
   const v = videos.value.find((x) => x.id === order.value?.video_id)
@@ -53,6 +55,48 @@ const STATE_LABEL: Record<string, string> = {
   CONTACT: '接触候选',
   UNKNOWN: '未知/不可判定',
 }
+
+const bindAlert = computed<{ type: 'warning' | 'error' | 'info'; text: string } | null>(() => {
+  const ist = identity.value
+  const s = summary.value
+  if (!ist) return null
+  if (!ist.caregiver || !ist.elder) {
+    const parts = [
+      ist.caregiver ? `护工已绑定（${ist.caregiver.person_name}，ID ${ist.caregiver.track_id}）` : '护工未绑定',
+      ist.elder ? `老人已绑定（${ist.elder.person_name}，ID ${ist.elder.track_id}）` : '老人未绑定',
+    ]
+    return {
+      type: 'warning',
+      text: `身份绑定不完整（${parts.join('，')}）。交互状态判定需要护工与老人两个身份都已绑定，请先到「身份绑定」完成两人绑定（两人需对应视频中不同的 track_id）。`,
+    }
+  }
+  if (!ist.consistent) {
+    return {
+      type: 'error',
+      text: '身份绑定与工单指定人员不一致，无法进行交互分析（IDENTITY_INCONSISTENT）。请到「身份绑定」重新绑定工单指定人员。',
+    }
+  }
+  const rc = s?.reason_counts ?? {}
+  const stale = (rc['BINDING_INCOMPLETE'] ?? 0) > 0 || (rc['IDENTITY_INCONSISTENT'] ?? 0) > 0
+  if (!s || s.total_frames === 0 || s.message) {
+    return { type: 'info', text: '当前任务尚未生成交互记录，请点击「重算交互分析」按当前身份绑定计算。' }
+  }
+  if (stale) {
+    return {
+      type: 'warning',
+      text: '检测任务运行时身份尚未绑定完整，当前交互记录为旧结果（BINDING_INCOMPLETE / IDENTITY_INCONSISTENT）。身份绑定现已就绪，请点击「重算交互分析」按当前绑定重新计算。',
+    }
+  }
+  if (s.analyzable_frames === 0) {
+    const missing = Object.keys(rc).filter((k) => k.endsWith('_MISSING') || k === 'LOST_TIMEOUT' || k === 'INVALID_BBOX')
+    const missingText = missing.length ? `原因：${missing.map((k) => `${k} ${rc[k]} 帧`).join('，')}` : '无有效观测'
+    return {
+      type: 'warning',
+      text: `已按当前绑定重算，但视频中未能同时观测到护工与老人对应的轨迹（${missingText}）。请确认绑定的 track_id 是否正确，且视频中两人同时出现（单人录像无法判定交互状态）。`,
+    }
+  }
+  return null
+})
 
 const segments = computed(() => {
   const segs: { state: string; startFrame: number; startTime: number; endTime: number }[] = []
@@ -112,6 +156,13 @@ async function reanalyze(): Promise<void> {
   if (!order.value?.task_id) return
   analyzing.value = true
   try {
+    if (order.value.id) {
+      try {
+        identity.value = await getIdentityStatus(order.value.id)
+      } catch {
+        /* ignore */
+      }
+    }
     summary.value = await analyzeTaskInteractions(order.value.task_id)
     records.value = []
     recordsByFrame.clear()
@@ -198,7 +249,24 @@ function fmtTime(t: number | null): string {
   return `${t.toFixed(2)}s`
 }
 
-onMounted(loadBase)
+function onVideoMeta(): void {
+  fitVideoBox(playerBoxRef.value, videoRef.value)
+  draw()
+}
+
+function onWindowResize(): void {
+  fitVideoBox(playerBoxRef.value, videoRef.value)
+  draw()
+}
+
+onMounted(() => {
+  loadBase()
+  window.addEventListener('resize', onWindowResize)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onWindowResize)
+})
 </script>
 
 <template>
@@ -232,14 +300,28 @@ onMounted(loadBase)
           {{ identity.consistent ? '身份一致' : '身份不一致' }}
         </el-tag>
       </template>
+      <el-alert
+        v-if="bindAlert"
+        :type="bindAlert.type"
+        :title="bindAlert.text"
+        show-icon
+        :closable="false"
+        class="bind-alert"
+      >
+        <template v-if="bindAlert.type !== 'error' && identity?.caregiver && identity?.elder && identity.consistent" #default>
+          <el-button size="small" type="warning" :loading="analyzing" class="alert-btn" @click="reanalyze">
+            重算交互分析
+          </el-button>
+        </template>
+      </el-alert>
       <div class="layout">
         <div class="left">
-          <div v-if="videoSrc" class="player-box">
+          <div v-if="videoSrc" ref="playerBoxRef" class="player-box">
             <video
               ref="videoRef"
               :src="videoSrc"
               controls
-              @loadedmetadata="draw"
+              @loadedmetadata="onVideoMeta"
               @timeupdate="onTimeUpdate"
             />
             <canvas ref="canvasRef" class="overlay" />
@@ -341,6 +423,12 @@ onMounted(loadBase)
   gap: 16px;
   flex-wrap: wrap;
 }
+.bind-alert {
+  margin-bottom: 14px;
+}
+.alert-btn {
+  margin-top: 6px;
+}
 .left {
   flex: 1 1 460px;
   min-width: 360px;
@@ -356,7 +444,9 @@ onMounted(loadBase)
 }
 .player-box video {
   width: 100%;
+  height: 100%;
   display: block;
+  object-fit: contain;
 }
 .overlay {
   position: absolute;
