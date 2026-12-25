@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# 运行期数据（视频、模型、数据库、结果）
+storage/
+
+# 环境配置与日志
+backend/.env
+*.log
+
+# 前端
+node_modules/
+frontend/dist/
+
+# 系统
+.DS_Store
+Thumbs.db

@@ -1,0 +1,16 @@
+# 后端依赖 —— 与当前 .venv 已安装版本一致
+fastapi==0.168.4
+uvicorn[standard]==0.58.0
+sqlalchemy==2.1.10
+pydantic==2.14.4
+python-dotenv==1.2.4
+python-multipart==0.0.37
+opencv-python==5.1.0.95
+numpy==2.5.5
+ultralytics==8.4.255
+lap==0.5.14  # ByteTrack 线性分配求解器（ultralytics 依赖）
+
+# torch / torchvision 自带 CUDA 13.0，须从 PyTorch 官方索引安装：
+#   pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
+torch==2.14.1+cu130
+torchvision==0.29.1+cu130
