@@ -77,7 +77,7 @@ class CameraDetectionSession:
                 t0 = time.perf_counter()
                 result = person_detector.detect(frame.image)
                 ms = (time.perf_counter() - t0) * 1000
-                tracked = self._tracker.update(result, frame.frame_index, frame.timestamp)
+                tracked = self._tracker.update(result, frame.frame_index, frame.timestamp, frame.image)
                 annotated = draw_detections(frame.image, tracked)
                 ok, buf = cv2.imencode(
                     ".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 80]

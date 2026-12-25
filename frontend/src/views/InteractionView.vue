@@ -262,9 +262,9 @@ onMounted(loadBase)
               </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="相对方位">{{ currentRec?.relative_direction ?? '-' }}</el-descriptions-item>
-            <el-descriptions-item label="中心距离">{{ fmtTime(currentRec?.distance_center ?? null) }}</el-descriptions-item>
-            <el-descriptions-item label="归一化距离">{{ fmtTime(currentRec?.distance_normalized ?? null) }}</el-descriptions-item>
-            <el-descriptions-item label="边框距离">{{ fmtTime(currentRec?.distance_bbox ?? null) }}</el-descriptions-item>
+            <el-descriptions-item label="中心距离">{{ currentRec?.distance_center != null ? `${currentRec.distance_center} px` : '-' }}</el-descriptions-item>
+            <el-descriptions-item label="归一化距离">{{ currentRec?.distance_normalized ?? '-' }}</el-descriptions-item>
+            <el-descriptions-item label="边框距离">{{ currentRec?.distance_bbox != null ? `${currentRec.distance_bbox} px` : '-' }}</el-descriptions-item>
             <el-descriptions-item label="IoU">{{ currentRec?.iou ?? '-' }}</el-descriptions-item>
             <el-descriptions-item label="置信度">{{ currentRec?.confidence ?? '-' }}</el-descriptions-item>
             <el-descriptions-item label="数据质量">

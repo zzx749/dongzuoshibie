@@ -1,5 +1,8 @@
 import axios from 'axios'
 import type {
+  ActionConfig,
+  ActionEvent,
+  ActionSummary,
   AnalysisTask,
   Binding,
   CameraDetectStats,
@@ -8,6 +11,7 @@ import type {
   CareOrder,
   DetectionFrame,
   DetectorStatus,
+  FrameQuality,
   IdentityStatus,
   InteractionRecord,
   InteractionSummary,
@@ -15,6 +19,7 @@ import type {
   PoseConfig,
   PoseFramePair,
   PoseRecord,
+  QualitySummary,
   TrackStats,
   TrajectoryPoint,
   VideoSource,
@@ -236,6 +241,47 @@ export async function getFramePose(taskId: number, frameIndex: number): Promise<
 
 export async function analyzeTaskPose(taskId: number): Promise<{ total_records: number; observed: number; low_confidence: number; missing: number; invalid: number }> {
   const res = await api.post(`/tasks/${taskId}/pose/analyze`)
+  return res.data
+}
+
+export async function getTaskQuality(
+  taskId: number,
+  params: Record<string, string | number> = {},
+): Promise<{ total: number; items: FrameQuality[] }> {
+  const res = await api.get(`/tasks/${taskId}/quality`, { params })
+  return res.data
+}
+
+export async function getQualitySummary(taskId: number): Promise<QualitySummary> {
+  const res = await api.get<QualitySummary>(`/tasks/${taskId}/quality/summary`)
+  return res.data
+}
+
+export async function analyzeTaskQuality(taskId: number): Promise<QualitySummary> {
+  const res = await api.post<QualitySummary>(`/tasks/${taskId}/quality/analyze`)
+  return res.data
+}
+
+export async function getActionConfig(): Promise<ActionConfig> {
+  const res = await api.get<ActionConfig>('/actions/config')
+  return res.data
+}
+
+export async function getTaskActions(
+  taskId: number,
+  params: Record<string, string | number> = {},
+): Promise<{ total: number; items: ActionEvent[] }> {
+  const res = await api.get(`/tasks/${taskId}/actions`, { params })
+  return res.data
+}
+
+export async function getActionSummary(taskId: number): Promise<ActionSummary> {
+  const res = await api.get<ActionSummary>(`/tasks/${taskId}/actions/summary`)
+  return res.data
+}
+
+export async function analyzeTaskActions(taskId: number): Promise<ActionSummary> {
+  const res = await api.post<ActionSummary>(`/tasks/${taskId}/actions/analyze`)
   return res.data
 }
 

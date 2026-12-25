@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1 import (
+    actions,
     bindings,
     cameras,
     care_orders,
@@ -8,6 +9,7 @@ from app.api.v1 import (
     interactions,
     persons,
     pose,
+    quality,
     system,
     tasks,
     videos,
@@ -24,3 +26,5 @@ api_router.include_router(care_orders.router)
 api_router.include_router(bindings.router)
 api_router.include_router(interactions.router)
 api_router.include_router(pose.router)
+api_router.include_router(quality.router)
+api_router.include_router(actions.router)

@@ -121,7 +121,7 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column label="帧率" width="90">
-          <template #default="{ row }">{{ row.fps ?? '-' }}</template>
+          <template #default="{ row }">{{ row.fps != null ? row.fps.toFixed(2) : '-' }}</template>
         </el-table-column>
         <el-table-column label="上传时间" width="180">
           <template #default="{ row }">{{ formatTime(row.created_at) }}</template>

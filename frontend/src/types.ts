@@ -231,6 +231,83 @@ export interface PoseConfig {
   load_error: string | null
 }
 
+export interface FrameQuality {
+  task_id: number
+  frame_index: number
+  timestamp: number
+  quality_score: number
+  is_trusted: boolean
+  reasons: string[]
+  blur_score: number
+  mean_brightness: number
+  overexposed_ratio: number
+  occlusion_ratio: number
+  interpolated: boolean
+  interpolated_keypoints: Record<string, number[][]> | null
+  algorithm_version: string | null
+}
+
+export interface QualitySummary {
+  task_id: number
+  total_frames: number
+  trusted_frames: number
+  untrusted_frames: number
+  interpolated_frames: number
+  avg_quality_score: number
+  reason_counts: Record<string, number>
+  message: string | null
+}
+
+export interface ActionConfig {
+  available: boolean
+  prototype: boolean
+  classes: string[]
+  labels: Record<string, string>
+  model_version: string | null
+  dataset_version: string | null
+  arch: string | null
+  conf_threshold: number
+  window_sec: number
+  step_sec: number
+  frames: number
+  trigger_states: string[]
+  message: string | null
+}
+
+export interface ActionEvent {
+  id: number
+  task_id: number
+  care_order_id: number | null
+  actor_track_id: number | null
+  actor_person_id: number | null
+  actor_role: string | null
+  target_track_id: number | null
+  target_person_id: number | null
+  target_role: string | null
+  action_class: string
+  confidence: number
+  start_frame: number
+  end_frame: number
+  start_time: number
+  end_time: number
+  trigger_state: string | null
+  model_version: string | null
+  dataset_version: string | null
+}
+
+export interface ActionClassStat {
+  action_class: string
+  count: number
+  duration: number
+}
+
+export interface ActionSummary {
+  task_id: number
+  total_events: number
+  classes: ActionClassStat[]
+  message: string | null
+}
+
 export interface CameraDetectStats {
   device_index: number
   running: boolean

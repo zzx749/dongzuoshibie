@@ -27,6 +27,19 @@ from app.schemas.pose import (
     PoseListOut,
     PoseOut,
 )
+from app.schemas.quality import (
+    QualityConfigOut,
+    QualityListOut,
+    QualityOut,
+    QualitySummaryOut,
+)
+from app.schemas.action import (
+    ActionClassStat,
+    ActionConfigOut,
+    ActionEventOut,
+    ActionListOut,
+    ActionSummaryOut,
+)
 from app.schemas.system import HealthOut, SystemStatusOut, GpuInfo
 
 __all__ = [
@@ -62,6 +75,15 @@ __all__ = [
     "PoseFramePairOut",
     "PoseListOut",
     "PoseOut",
+    "QualityConfigOut",
+    "QualityListOut",
+    "QualityOut",
+    "QualitySummaryOut",
+    "ActionClassStat",
+    "ActionConfigOut",
+    "ActionEventOut",
+    "ActionListOut",
+    "ActionSummaryOut",
     "HealthOut",
     "SystemStatusOut",
     "GpuInfo",

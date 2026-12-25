@@ -99,6 +99,36 @@ class Settings:
         self.pose_center_dist = float(_env("POSE_CENTER_DIST", "0.5"))
         self.pose_ambiguity_margin = float(_env("POSE_AMBIGUITY_MARGIN", "0.15"))
 
+        # 低质帧处理参数
+        self.frame_blur_thresh = float(_env("FRAME_BLUR_THRESH", "100"))
+        self.frame_overexpose_bright = int(_env("FRAME_OVEREXPOSE_BRIGHT", "250"))
+        self.frame_overexpose_ratio = float(_env("FRAME_OVEREXPOSE_RATIO", "0.35"))
+        self.frame_occlusion_ratio = float(_env("FRAME_OCCLUSION_RATIO", "0.5"))
+        self.frame_quality_version = _env("FRAME_QUALITY_VERSION", "v1.0")
+
+        # 动作分类（7.3）参数
+        self.action_window_sec = float(_env("ACTION_WINDOW_SEC", "2.0"))
+        self.action_step_sec = float(_env("ACTION_STEP_SEC", "1.0"))
+        self.action_frames = int(_env("ACTION_FRAMES", "30"))
+        self.action_conf_threshold = float(_env("ACTION_CONF_THRESHOLD", "0.6"))
+        self.action_trigger_states = [
+            s.strip() for s in _env("ACTION_TRIGGER_STATES", "CONTACT,APPROACHING").split(",") if s.strip()
+        ]
+
+        # 跟踪器类型与外观特征匹配（BoT-SORT）
+        self.tracker_type = _env("TRACKER_TYPE", "botsort").lower()  # botsort | bytetrack
+        self.tracker_appearance = _env("TRACKER_APPEARANCE", "true").lower() in ("1", "true", "yes")
+        self.tracker_proximity_thresh = float(_env("TRACKER_PROXIMITY_THRESH", "0.5"))
+        self.tracker_appearance_thresh = float(_env("TRACKER_APPEARANCE_THRESH", "0.8"))
+
+        # 动作模型目录（留空=storage/models 正式路径；可指定原型目录以启用原型演示，不改变 V1 正式状态）
+        amd = _env("ACTION_MODEL_DIR", "").strip()
+        if amd:
+            p = Path(amd)
+            self.action_model_dir: Path | None = p if p.is_absolute() else (PROJECT_ROOT / p)
+        else:
+            self.action_model_dir = None
+
     def ensure_dirs(self) -> None:
         """确保所有运行期目录存在。"""
         for d in (self.video_dir, self.result_dir, self.model_dir, self.db_dir):

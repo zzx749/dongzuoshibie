@@ -17,17 +17,23 @@ dongzuoshibie/
 │   │   ├── main.py              # FastAPI 入口
 │   │   ├── core/config.py       # 配置（路径 / GPU / 模型 / DB / 上传 / 摄像头）
 │   │   ├── db/                  # 数据库引擎与会话
-│   │   ├── models/              # ORM 模型（含 interaction_record / pose_frame）
+│   │   ├── models/              # ORM 模型（含 interaction_record / pose_frame / frame_quality / action_event）
 │   │   ├── schemas/             # Pydantic 出入参
-│   │   ├── api/v1/              # system/detector/videos/tasks/cameras/persons/care-orders/bindings/interactions/pose
-│   │   ├── services/            # 视频源、detector、tracker、camera、camera_detect、interaction、pose_extractor、storage
+│   │   ├── api/v1/              # system/detector/videos/tasks/cameras/persons/care-orders/bindings/interactions/pose/quality/actions
+│   │   ├── services/            # 视频源、detector、tracker、camera、camera_detect、interaction、pose_extractor、frame_quality、action_features、action_classifier、storage
 │   │   └── workers/             # video_task 后台检测（含交互判定）+ task_manager
+│   ├── train_action.py          # 动作分类训练脚本（需真实标注数据）
+│   ├── build_action_dataset.py  # 标注 manifest → clips.npz
 │   ├── requirements.txt
 │   ├── .env.example             # 配置模板
-│   └── tests/                   # smoke_test / test_video_source
+│   └── tests/                   # 单元/集成/性能测试
+├── docs/
+│   ├── 系统说明书.md            # 系统说明书（痛点/技术栈/功能/界面截图/使用流程）
+│   ├── screenshots/             # 界面截图（系统说明书引用）
+│   └── action_dataset_spec.md   # 护理动作数据集采集/标注/训练规范（V1）
 ├── frontend/                    # Vue 3 + TS 前端
 │   └── src/
-│       ├── views/               # 视频管理/视频检测/摄像头监测/摄像头检测
+│       ├── views/               # 视频管理/视频检测/摄像头监测/摄像头检测/人员档案/工单/绑定/交互/姿态
 │       ├── api/  stores/  router/
 ├── storage/                     # 运行期数据（gitignore）
 │   ├── videos/  results/  models/  db/
@@ -94,6 +100,15 @@ cd frontend && npm run dev
 | `GET /api/tasks/{id}/pose` | 姿态关键点列表（人员/帧/质量筛选+分页） |
 | `GET /api/tasks/{id}/frames/{fi}/pose` | 单帧护工/老人姿态记录 |
 | `POST /api/tasks/{id}/pose/analyze` | 姿态重提取（复用已存检测 bbox + 重读视频帧，原子替换） |
+| `GET /api/quality/config` | 低质帧处理参数 |
+| `GET /api/tasks/{id}/quality` | 帧质量列表（可信/不可信筛选+分页） |
+| `GET /api/tasks/{id}/frames/{fi}/quality` | 单帧质量（分值/原因/插值结果） |
+| `GET /api/tasks/{id}/quality/summary` | 质量统计（可信/不可信/插值数、平均分、原因分布） |
+| `POST /api/tasks/{id}/quality/analyze` | 帧质量重算 + 不可信帧相邻帧插值（原子替换） |
+| `GET /api/actions/config` | 动作分类模型状态/类别/参数（未训练时 available=false） |
+| `GET /api/tasks/{id}/actions` | 动作事件列表（actor/target 身份） |
+| `GET /api/tasks/{id}/actions/summary` | 动作统计 |
+| `POST /api/tasks/{id}/actions/analyze` | 交互触发动作分析（无已训练模型时返回 400 MODEL_NOT_TRAINED） |
 | `POST /api/tasks/detect` | 创建并启动视频检测任务 |
 | `GET /api/tasks` / `GET /api/tasks/{id}` | 任务列表 / 状态进度 |
 | `GET /api/tasks/{id}/detections` | 逐帧检测+跟踪结果（帧号/时间戳/人数/框/置信度/track_id/耗时） |
@@ -128,7 +143,13 @@ cd frontend && npm run build
 - [x] 第五步：护工与老人身份档案、照护工单、track_id 人工绑定与身份确认
 - [x] 第六步：护工与老人交互状态判定（接近/接触候选/分离/未知，状态平滑 + 真实视频分析）
 - [x] 第七阶段 7.1：人体姿态关键点提取（YOLOv8n-Pose 裁剪式 + 坐标映射 + 17×3 落库 + 骨架展示 + 性能实测）
-- [ ] 后续：7.2 特征/数据集、7.3 动作分类（需真实标注数据训练）、7.4 前端动作展示
+- [x] 低质帧处理：遮挡>50% / 模糊 / 过曝判定 → 不可信标记 → 相邻帧插值补全 → 质量分值（worker + API + 前端）
+- [x] 7.2 运动特征：归一化骨骼+关节角度+相对姿态+时间重采样（83 维特征，兼容不同 FPS/丢帧）
+- [x] 7.3 动作分类基础设施：GRU/TCN 模型结构、训练脚本（分组划分防泄漏）、`action_event`（actor/target）、交互触发动作 API；**模型未训练时明确不可用，不输出动作结果**
+- [x] 数据集采集/标注规范文档 + 数据集构建脚本（manifest → clips.npz）；前端动作事件展示（模型可用后启用）；跟踪外观特征匹配（BoT-SORT + HSV 直方图，可回退 ByteTrack）
+- [x] 外观匹配对比评估（ByteTrack vs BoT-SORT+外观）；低质帧质量分值接入下游过滤；训练分组划分防泄漏测试
+- [x] 公开数据原型（HHI-Assist 双人骨架）：422 takes → 2138 窗口；GRU 测试集(未见配对) acc=0.711/macro-F1=0.701（TCN 0.695/0.660）；模型存 `storage/models/prototype/`，**未启用为 V1 正式模型（available 仍 false）**
+- [ ] 待办：真实标注护理动作数据集采集与训练（V1 五类完整动作识别；当前动作分类正式能力仍为未训练）
 - [ ] 第七步：前后端联调验收
 
 ## 说明
@@ -140,7 +161,12 @@ cd frontend && npm run build
 - 模型权重 `yolov8n.pt` 位于 `storage/models/yolov8n.pt`，首次运行自动下载，之后从本地加载
 - 推理默认使用 GPU（RTX 5060），`backend/.env` 可配置 `DEVICE`、`MODEL_IMGSZ`（640）、`MODEL_HALF`（FP16）
 - 当前仅检测 COCO `person` 类，不做护工/老人身份识别（后续阶段实现）
-- 跟踪采用 Ultralytics 官方 ByteTrack；每个视频任务 / 摄像头会话独立跟踪器实例，任务间不共享状态
+- 跟踪采用 Ultralytics **BoT-SORT（IoU + 外观特征匹配 + 卡尔曼运动）**：外观特征为检测框裁剪的 HSV 颜色直方图（128 维，L2 归一化），经 `update(feats=...)` 参与关联；`TRACKER_TYPE=bytetrack` 可回退纯 ByteTrack。每个视频任务 / 摄像头会话独立跟踪器实例，任务间不共享状态
+- 外观匹配对比评估（`tests/eval_tracker_appearance.py`，真实 sintel 前 300 帧）：ByteTrack 5 条轨迹/短轨迹(≤2帧) 2 条/平均长 25.0 → BoT-SORT+外观 4 条/短轨迹 0 条/平均长 34.8（碎片化减少）；单人场景 video7 两者一致（各 1 条）
+- 低质帧质量分值下游过滤：动作分析（`actions/analyze`）与数据集构建（`build_action_dataset.py`）会跳过 `frame_quality.is_trusted=False` 的不可信帧
+- 护理动作数据集：规范见 `docs/action_dataset_spec.md`；标注导出 `manifest.json` → `backend/build_action_dataset.py` 构建 `clips.npz`；训练 `backend/train_action.py`（GRU/TCN，分组划分防泄漏）；无真实标注数据时不训练、不输出动作结果
+- **公开数据原型（HHI-Assist）**：`backend/prepare_hhi_prototype.py` 下载 HHI-Assist（EPFL，CC BY-NC-SA 4.0，mocap BVH 骨架）→ 自实现 BVH 前向运动学 → 映射 COCO-17（13 有效点，矢状面 X,-Y 投影）→ 83 维特征 → 窗口(2s/步长1s/30帧) → `storage/action_dataset_prototype/clips_hhi.npz`。任务映射：FullAssist/Hug/SideAssist/Lever → `ASSIST_STAND_FULL/HUG/SIDE/LEVER`（均为**起身协助**扶助方式；公开数据仅覆盖此类）。**模型保存于 `storage/models/prototype/`，默认未启用（`available=false`）。**启用原型演示：在 `backend/.env` 设置 `ACTION_MODEL_DIR=storage/models/prototype/gru`（或 `tcn`），重启后 `available=true`、`prototype=true`，接口/前端显示「原型模型」警示（非 V1 正式护理动作模型）；留空即恢复 V1 正式状态（未训练）。
+- 测试数据隔离：`backend/scripts/clean_test_data.py`（默认 dry-run 仅列出测试人员/工单/任务及派生记录；加 `--apply` 才删除；不自动执行）。
 - `track_id` 是会话内临时编号：不同视频 / 摄像头会话之间不保证一致，不代表人员档案 ID
 - 身份绑定：`track_id`（视频跟踪编号）→ `person_id`（人员档案）→ `role`（护工/老人），三者不可混用；绑定为人工确认，不做自动人脸/身份识别
 - **绑定一致性**：任务关联工单时，护工角色只能绑定工单指定护工、老人角色只能绑定工单指定老人，否则后端拒绝；工单状态 COMPLETED 要求「两个角色均有效绑定且绑定人=工单指定人」，解绑/重绑仅按当前有效绑定计算，RELEASED 历史不计入
@@ -151,6 +177,8 @@ cd frontend && npm run build
 - **姿态关键点（7.1）**：保留 YOLOv8n 检测 + ByteTrack，对绑定护工/老人 bbox **裁剪扩展→yolov8n-pose 推理→按 IoU 匹配姿态框与指定 bbox→关键点映射回原视频坐标**；裁剪区含他人时只取与指定 bbox 匹配者，匹配失败/过小/无人→标记 missing/low_quality，不挪用他人关键点。
 - `pose_frame` 每帧每人一条（护工/老人各一），含 17×3 关键点、`keypoint_valid_mask`、quality_status、coordinate_space=original、`UNIQUE(task_id, track_id, frame_index)`；目标缺失也保存 missing 记录。
 - 动作分类模型尚未训练：前端「姿态与动作分析」页明确显示动作模型暂不可用，不输出虚假动作结论。
+- **低质帧处理**：模糊（Laplacian 方差<阈值）、过曝（高亮像素占比>阈值）、遮挡（目标框被其他检测框覆盖>50%）→ `is_trusted=False` 并记录 reasons；`quality_score` 0-100 供下游过滤；不可信帧用相邻可信帧的已观测姿态关键点线性插值补全（`interpolated_keypoints`，不改原始 pose 记录）。参数集中配置于 `backend/.env`。
+- **动作分类（7.3）**：V1 动作类别 `ASSIST_STAND/ASSIST_WALK/ASSIST_TRANSFER/ADJUST_SITTING/ASSIST_TURN/UNKNOWN`；特征 83 维（归一化骨骼 17×2 + 肘/膝/躯干角 + 双人相对 5 维），按时间戳均匀重采样为固定 30 帧窗口；GRU/TCN 两种结构，模型文件 `storage/models/action_classifier.pt` + 元数据 `action_classifier.json`。**没有真实标注数据训练的模型时，`available=false`、`analyze` 返回 `MODEL_NOT_TRAINED`，前端明确显示"尚未训练"，不输出任何动作结果。**训练：`../.venv/Scripts/python.exe backend/train_action.py --arch gru|tcn --data storage/action_dataset/clips.npz`（npz 需含 `X[N,T,D]/y[N]/groups[N]`，按分组划分训练/验证/测试防泄漏；`--out-dir` 可指定模型输出目录，默认 `storage/models`）。
 - 人员档案为软删除（停用），历史工单与绑定记录不级联删除
 - 工单状态自动流转：CREATED→VIDEO_LINKED→ANALYZING→BINDING_PENDING→COMPLETED（或 CANCELLED）
 - 当前未实现用户权限认证：绑定记录仅记录 `bound_by` 操作人文本，后端业务规则校验均已实现

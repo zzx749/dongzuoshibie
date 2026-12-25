@@ -16,12 +16,14 @@ from app.models import (
     CareOrder,
     Detection,
     DetectionFrame,
+    FrameQuality,
     InteractionRecord,
     TrackIdentityBinding,
     VideoSource,
 )
 from app.models import PoseFrame
 from app.services.detector import person_detector
+from app.services.frame_quality import assess_frame, interpolate_untrusted
 from app.services.interaction import InteractionAnalyzer, build_unbound_analyzer
 from app.services.pose_extractor import PoseResult, pose_extractor
 from app.services.tracker import PersonTracker
@@ -127,8 +129,8 @@ def run_video_detection_task(
             total_infer_ms += result.inference_ms
             total_persons += result.person_count
 
-            # YOLO 检测 → ByteTrack 跟踪
-            tracked = tracker.update(result, frame.frame_index, frame.timestamp)
+            # YOLO 检测 → 多目标跟踪（IoU + 外观特征匹配）
+            tracked = tracker.update(result, frame.frame_index, frame.timestamp, frame.image)
 
             db.add(
                 DetectionFrame(
@@ -184,6 +186,36 @@ def run_video_detection_task(
                         )
                     )
 
+            # 低质帧处理：遮挡>50% / 模糊 / 过曝 → 质量分值 + 不可信标记
+            all_boxes = [list(t.bbox) for t in tracked]
+            bound_boxes = None
+            if interaction_analyzer is not None and interaction_analyzer.valid:
+                tm_q = {t.track_id: t for t in tracked}
+                bb_list = []
+                for tid_q in (interaction_analyzer.caregiver_track_id, interaction_analyzer.elder_track_id):
+                    dq = tm_q.get(tid_q)
+                    if dq is not None:
+                        bb_list.append(list(dq.bbox))
+                if bb_list:
+                    bound_boxes = bb_list
+            fq = assess_frame(frame.image, all_boxes, bound_boxes)
+            db.add(
+                FrameQuality(
+                    task_id=task.id,
+                    frame_index=frame.frame_index,
+                    timestamp=round(frame.timestamp, 3),
+                    quality_score=fq.quality_score,
+                    is_trusted=fq.is_trusted,
+                    reasons=fq.reasons,
+                    blur_score=fq.blur_score,
+                    mean_brightness=fq.mean_brightness,
+                    overexposed_ratio=fq.overexposed_ratio,
+                    occlusion_ratio=fq.occlusion_ratio,
+                    interpolated=False,
+                    algorithm_version=settings.frame_quality_version,
+                )
+            )
+
             # 交互状态判定（仅任务关联工单时执行；无工单任务不生成交互记录）
             if interaction_analyzer is not None:
                 cg_obs, el_obs = None, None
@@ -232,6 +264,13 @@ def run_video_detection_task(
         task.progress = _progress(task.total_frames, processed)
         task.finished_at = datetime.now()
         db.commit()
+        # 对不可信帧用相邻可信帧姿态关键点做插值补全
+        try:
+            interpolate_untrusted(db, task.id)
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception("低质帧插值失败 task=%s", task_id)
         logger.info(
             "任务 %s 结束 status=%s frames=%d persons=%d avg=%.2fms",
             task_id,
